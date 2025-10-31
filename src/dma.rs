@@ -472,7 +472,7 @@ pub trait Target {
     const INTERRUPT: Interrupt;
 }
 
-pub(crate) trait Storage<B> {
+pub trait Storage<B> {
     const NUM: usize;
     unsafe fn setup<Word>(self, st: &dma2::ST) -> Self
     where
@@ -925,7 +925,7 @@ pub struct Ready;
 pub struct Started;
 
 /// Implemented for types that can be used as a buffer for DMA transfers
-pub(crate) trait Buffer<Word> {
+pub trait Buffer<Word> {
     fn as_ptr(&self) -> *const Word;
     fn len(&self) -> usize;
 }
