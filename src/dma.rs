@@ -151,9 +151,6 @@ where
                 .single()
                 .pburst()
                 .single()
-                // Double-buffer mode disabled
-                .dbm()
-                .disabled()
                 // Very high priority
                 .pl()
                 .very_high()
