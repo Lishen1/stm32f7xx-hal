@@ -1,7 +1,6 @@
 //! Interface the the DMA peripheral
 
 use core::{
-    cell::Cell,
     fmt,
     marker::PhantomData,
     ops::Deref,
@@ -87,8 +86,6 @@ where
     S: Storage<B>,
 {
     res: TransferResources<T, B, S>,
-    // TODO: make optional depends on storage type
-    active_buffer_id: Cell<u8>,
     _state: State,
 }
 
@@ -209,7 +206,6 @@ where
                 target,
                 __phantom: PhantomData,
             },
-            active_buffer_id: Cell::new(S::default_buffer_id()),
             _state: Ready,
         }
     }
@@ -305,7 +301,6 @@ where
 
         GenericTransfer {
             res: self.res,
-            active_buffer_id: self.active_buffer_id,
             _state: Started,
         }
     }
@@ -365,37 +360,41 @@ where
         Ok(self.res)
     }
 
+    pub fn num_rx(&self, handle: &Handle<T::Instance, state::Enabled>) -> u16 {
+        atomic::fence(Ordering::SeqCst);
+        let nr = T::Stream::number();
+        let num_rx = handle.dma.st[nr].ndtr.read().bits() as u16;
+        num_rx
+    }
+
     /// Peeks into the readable half of the buffer
     pub fn peek<R, F, Word>(
-        // &mut self,
         &self,
         handle: &Handle<T::Instance, state::Enabled>,
         f: F,
     ) -> Result<R, Error>
     where
-        F: FnOnce(&[<B::Target as AsSlice>::Element], u8) -> R,
+        F: FnOnce(&[<B::Target as AsSlice>::Element], u16) -> R,
         Word: SupportedWordSize,
         B: Deref,
         B: 'static,
         <B as Deref>::Target: AsSlice,
         <<B as Deref>::Target as AsSlice>::Element: SupportedWordSize,
     {
-        atomic::fence(Ordering::SeqCst);
-        // assert!(!self.is_active(handle));
-        if S::NUM == 2 {
-            if self.active_buffer_id.get() == 0 {
-                self.active_buffer_id.set(1);
-            } else {
-                self.active_buffer_id.set(0);
-            }
-        }
+        let nr = T::Stream::number();
+        let buf = if S::NUM == 2 {
+            // let num_rx = handle.dma.st[nr].ndtr.read().bits() as u16;
 
-        // TODO: more compile-time work
-        let buf = if self.active_buffer_id.get() == 0 {
-            self.res.storage.at::<0, _>()
+            if handle.dma.st[nr].cr.read().ct().is_memory0() {
+                self.res.storage.at::<0, _>()
+            } else {
+                self.res.storage.at::<1, _>()
+            }
         } else {
-            self.res.storage.at::<1, _>()
+            self.res.storage.at::<0, _>()
         };
+
+        let num_rx = handle.dma.st[nr].ndtr.read().bits() as u16;
 
         // let half_being_read = self.readable_half(handle)?;
 
@@ -404,8 +403,8 @@ where
         //     Half::Second => &self.res.buffers[1],
         // };
         //
-        // XXX does this need a compiler barrier?
-        let ret = f(buf, self.active_buffer_id.get());
+        atomic::fence(Ordering::SeqCst);
+        let ret = f(buf, num_rx);
 
         // let isr = self.channel.isr();
         // let first_half_is_done = isr.$htifX().bit_is_set();
