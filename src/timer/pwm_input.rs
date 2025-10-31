@@ -74,7 +74,6 @@ where
     }
 }
 
-#[cfg(not(feature = "stm32f410"))]
 macro_rules! hal {
     ($($TIM:ident,)+) => {
         $(
@@ -206,65 +205,65 @@ macro_rules! hal {
     )+
 }}
 
-#[cfg(any(feature = "stm32f411",))]
-/* red group */
-hal! {
-    TIM4,
-    TIM3,
-    TIM2,
-}
+// #[cfg(any(feature = "stm32f411",))]
+// /* red group */
+// hal! {
+//     TIM4,
+//     TIM3,
+//     TIM2,
+// }
 
-/* orange group */
-#[cfg(any(
-    feature = "stm32f401",
-    feature = "stm32f405",
-    feature = "stm32f407",
-    feature = "stm32f412",
-    feature = "stm32f413",
-    feature = "stm32f415",
-    feature = "stm32f417",
-    feature = "stm32f423",
-    feature = "stm32f427",
-    feature = "stm32f429",
-    feature = "stm32f437",
-    feature = "stm32f439",
-    feature = "stm32f446",
-    feature = "stm32f469",
-    feature = "stm32f479",
-))]
-hal! {
-    TIM2,
-    TIM3,
-    TIM4,
-}
-/* green group */
-#[cfg(any(
-    feature = "stm32f405",
-    feature = "stm32f407",
-    feature = "stm32f412",
-    feature = "stm32f413",
-    feature = "stm32f415",
-    feature = "stm32f417",
-    feature = "stm32f423",
-    feature = "stm32f427",
-    feature = "stm32f429",
-    feature = "stm32f437",
-    feature = "stm32f439",
-    feature = "stm32f446",
-    feature = "stm32f469",
-    feature = "stm32f479",
-))]
-hal! {
-    TIM8,
-    TIM12,
-}
+// /* orange group */
+// #[cfg(any(
+//     feature = "stm32f401",
+//     feature = "stm32f405",
+//     feature = "stm32f407",
+//     feature = "stm32f412",
+//     feature = "stm32f413",
+//     feature = "stm32f415",
+//     feature = "stm32f417",
+//     feature = "stm32f423",
+//     feature = "stm32f427",
+//     feature = "stm32f429",
+//     feature = "stm32f437",
+//     feature = "stm32f439",
+//     feature = "stm32f446",
+//     feature = "stm32f469",
+//     feature = "stm32f479",
+// ))]
+// hal! {
+//     TIM2,
+//     TIM3,
+//     TIM4,
+// }
+// /* green group */
+// #[cfg(any(
+//     feature = "stm32f405",
+//     feature = "stm32f407",
+//     feature = "stm32f412",
+//     feature = "stm32f413",
+//     feature = "stm32f415",
+//     feature = "stm32f417",
+//     feature = "stm32f423",
+//     feature = "stm32f427",
+//     feature = "stm32f429",
+//     feature = "stm32f437",
+//     feature = "stm32f439",
+//     feature = "stm32f446",
+//     feature = "stm32f469",
+//     feature = "stm32f479",
+// ))]
+// hal! {
+//     TIM8,
+//     TIM12,
+// }
 
 /* every chip across the series have these timers with support for this feature.
 .. except for the 410 which, while the timers support this feature, has a different configuration
    than the rest of the series.
 */
 /* yellow group */
-#[cfg(not(feature = "stm32f410"))]
+// #[cfg(not(feature = "stm32f410"))]
 hal! {
     TIM1,
     TIM5,

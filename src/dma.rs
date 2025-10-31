@@ -1,6 +1,7 @@
 //! Interface the the DMA peripheral
 
 use core::{
+    cell::Cell,
     fmt,
     marker::PhantomData,
     ops::Deref,
@@ -50,7 +51,7 @@ where
 /// Controls access to the DMA registers and makes sure that access from
 /// multiple streams can not conflict.
 pub struct Handle<I, State> {
-    dma: I,
+    pub dma: I,
     _state: State,
 }
 
@@ -81,32 +82,26 @@ where
 ///
 /// Peripheral APIs that support DMA have methods like `write_all` and
 /// `read_all`, which return instances of this struct.
-pub struct Transfer<T: Target, B, State> {
-    res: TransferResources<T, B>,
+pub struct GenericTransfer<T: Target, B, S, State>
+where
+    S: Storage<B>,
+{
+    res: TransferResources<T, B, S>,
+    // TODO: make optional depends on storage type
+    active_buffer_id: Cell<u8>,
     _state: State,
 }
 
-impl<T, B> Transfer<T, B, Ready>
+impl<T, B, S> GenericTransfer<T, B, S, Ready>
 where
     T: Target,
     B: 'static,
+    S: Storage<B>,
 {
-    /// Internal constructor to create a new `Transfer`
-    ///
-    /// # Safety
-    ///
-    /// [`Buffer`] can be used to acquire a raw pointer and a length. This
-    /// defines a memory region, i.e. "the buffer".
-    ///
-    /// If this method is used to prepare a memory-to-peripheral transfer, the
-    /// caller must make sure that the buffer can be read from safely.
-    ///
-    /// If this method is used to prepare a peripheral-to-memory transfer, the
-    /// caller must make sure that the buffer can be written to safely.
-    pub(crate) unsafe fn new<Word>(
+    unsafe fn new_common<Word, const CIRCULAR: bool>(
         handle: &Handle<T::Instance, state::Enabled>,
         stream: T::Stream,
-        buffer: Pin<B>,
+        storage: S,
         target: T,
         address: u32,
         direction: Direction,
@@ -116,8 +111,6 @@ where
         B::Target: Buffer<Word>,
         Word: SupportedWordSize,
     {
-        assert!(buffer.len() <= u16::max_value() as usize);
-
         // The following configuration procedure is documented in the reference
         // manual for STM32F75xxx and STM32F74xxx, section 8.3.18.
 
@@ -132,19 +125,8 @@ where
         // Set peripheral port register address
         handle.dma.st[nr].par.write(|w| w.pa().bits(address));
 
-        // Set memory address
-        let memory_address = buffer.as_ptr() as u32;
-        handle.dma.st[nr]
-            .m0ar
-            .write(|w| w.m0a().bits(memory_address));
-
-        // Write number of data items to transfer
-        //
-        // We've asserted that `data.len()` fits into a `u16`, so the cast
-        // should be fine.
-        handle.dma.st[nr]
-            .ndtr
-            .write(|w| w.ndt().bits(buffer.len() as u16));
+        // Set memory addresses
+        let storage = storage.setup(&handle.dma.st[nr]);
 
         // Configure FIFO
         handle.dma.st[nr].fcr.modify(|_, w| {
@@ -166,7 +148,7 @@ where
                 Direction::PeripheralToMemory => w.dir().peripheral_to_memory(),
             };
 
-            w
+            let w = w
                 // Single transfer
                 .mburst()
                 .single()
@@ -190,9 +172,6 @@ where
                 // Peripheral increment mode
                 .pinc()
                 .fixed()
-                // Circular mode disabled
-                .circ()
-                .disabled()
                 // DMA is the flow controller
                 .pfctrl()
                 .dma()
@@ -204,17 +183,67 @@ where
                 .teie()
                 .disabled()
                 .dmeie()
-                .disabled()
+                .disabled();
+
+            // Circular mode
+            let w = if S::NUM == 2 || CIRCULAR {
+                w.circ().enabled()
+            } else {
+                w.circ().disabled()
+            };
+            // Double-buffer mode
+            let w = if S::NUM == 2 {
+                w.dbm().enabled()
+            } else {
+                w.dbm().disabled()
+            };
+            let w = w.dbm().disabled();
+
+            w
         });
 
-        Transfer {
+        GenericTransfer {
             res: TransferResources {
                 stream,
-                buffer,
+                storage,
                 target,
+                __phantom: PhantomData,
             },
+            active_buffer_id: Cell::new(S::default_buffer_id()),
             _state: Ready,
         }
+    }
+
+    pub(crate) unsafe fn new<Word>(
+        handle: &Handle<T::Instance, state::Enabled>,
+        stream: T::Stream,
+        storage: S,
+        target: T,
+        address: u32,
+        direction: Direction,
+    ) -> Self
+    where
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+    {
+        Self::new_common::<Word, false>(handle, stream, storage, target, address, direction)
+    }
+
+    pub(crate) unsafe fn double_buffer<Word>(
+        handle: &Handle<T::Instance, state::Enabled>,
+        stream: T::Stream,
+        storage: S,
+        target: T,
+        address: u32,
+        direction: Direction,
+    ) -> Self
+    where
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+    {
+        Self::new_common::<Word, true>(handle, stream, storage, target, address, direction)
     }
 
     /// Enables the given interrupts for this DMA transfer
@@ -263,7 +292,10 @@ where
     ///
     /// Consumes this instance of `Transfer` and returns another instance with
     /// its type state set to indicate the transfer has been started.
-    pub fn start(self, handle: &Handle<T::Instance, state::Enabled>) -> Transfer<T, B, Started> {
+    pub fn start(
+        self,
+        handle: &Handle<T::Instance, state::Enabled>,
+    ) -> GenericTransfer<T, B, S, Started> {
         T::Stream::clear_status_flags(&handle.dma);
         atomic::fence(Ordering::SeqCst);
 
@@ -271,16 +303,18 @@ where
             .cr
             .modify(|_, w| w.en().enabled());
 
-        Transfer {
+        GenericTransfer {
             res: self.res,
+            active_buffer_id: self.active_buffer_id,
             _state: Started,
         }
     }
 }
 
-impl<T, B> Transfer<T, B, Started>
+impl<T, B, S> GenericTransfer<T, B, S, Started>
 where
     T: Target,
+    S: Storage<B>,
 {
     /// Checks whether the transfer is still ongoing
     pub fn is_active(&self, handle: &Handle<T::Instance, state::Enabled>) -> bool {
@@ -311,7 +345,7 @@ where
     pub fn wait(
         self,
         handle: &Handle<T::Instance, state::Enabled>,
-    ) -> Result<TransferResources<T, B>, (TransferResources<T, B>, Error)> {
+    ) -> Result<TransferResources<T, B, S>, (TransferResources<T, B, S>, Error)> {
         // Disable interrupt.
         NVIC::mask(T::INTERRUPT);
 
@@ -330,21 +364,91 @@ where
 
         Ok(self.res)
     }
+
+    /// Peeks into the readable half of the buffer
+    pub fn peek<R, F, Word>(
+        // &mut self,
+        &self,
+        handle: &Handle<T::Instance, state::Enabled>,
+        f: F,
+    ) -> Result<R, Error>
+    where
+        F: FnOnce(&[<B::Target as AsSlice>::Element], u8) -> R,
+        Word: SupportedWordSize,
+        B: Deref,
+        B: 'static,
+        <B as Deref>::Target: AsSlice,
+        <<B as Deref>::Target as AsSlice>::Element: SupportedWordSize,
+    {
+        atomic::fence(Ordering::SeqCst);
+        // assert!(!self.is_active(handle));
+        if S::NUM == 2 {
+            if self.active_buffer_id.get() == 0 {
+                self.active_buffer_id.set(1);
+            } else {
+                self.active_buffer_id.set(0);
+            }
+        }
+
+        // TODO: more compile-time work
+        let buf = if self.active_buffer_id.get() == 0 {
+            self.res.storage.at::<0, _>()
+        } else {
+            self.res.storage.at::<1, _>()
+        };
+
+        // let half_being_read = self.readable_half(handle)?;
+
+        // let buf = match half_being_read {
+        //     Half::First => &self.res.buffers[0],
+        //     Half::Second => &self.res.buffers[1],
+        // };
+        //
+        // XXX does this need a compiler barrier?
+        let ret = f(buf, self.active_buffer_id.get());
+
+        // let isr = self.channel.isr();
+        // let first_half_is_done = isr.$htifX().bit_is_set();
+        // let second_half_is_done = isr.$tcifX().bit_is_set();
+
+        // if (half_being_read == Half::First && second_half_is_done) ||
+        //     (half_being_read == Half::Second && first_half_is_done) {
+        //     Err(Error::Overrun)
+        // } else {
+        //     Ok(ret)
+        // }
+        //
+
+        // panic!(
+        //     "is_transfer_complete: {}, is_half_transfer: {}, is_transfer_error: {}, is_direct_mode_error: {}",
+        //     T::Stream::is_transfer_complete(&handle.dma), T::Stream::is_half_transfer(&handle.dma), T::Stream::is_transfer_error(&handle.dma), T::Stream::is_direct_mode_error(&handle.dma)
+        // );
+        T::Stream::clear_status_flags(&handle.dma);
+
+        Ok(ret)
+
+        // todo!()
+    }
 }
 
 /// The resources that an ongoing transfer needs exclusive access to
-pub struct TransferResources<T: Target, B> {
+pub struct TransferResources<T: Target, B, S: Storage<B>> {
     pub stream: T::Stream,
-    pub buffer: Pin<B>,
+    pub storage: S,
     pub target: T,
+    __phantom: PhantomData<B>,
 }
+
+pub type Transfer<T, B, State> = GenericTransfer<T, B, Pin<B>, State>;
+pub type DoubleBufferedTransfer<T, B, State> = GenericTransfer<T, B, [Pin<B>; 2], State>;
 
 // As `TransferResources` is used in the error variant of `Result`, it needs a
 // `Debug` implementation to enable stuff like `unwrap` and `expect`. This can't
 // be derived without putting requirements on the type arguments.
-impl<T, B> fmt::Debug for TransferResources<T, B>
+impl<T, B, S> fmt::Debug for TransferResources<T, B, S>
 where
     T: Target,
+    S: Storage<B>,
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "TransferResources {{ .. }}")
@@ -366,6 +470,146 @@ pub trait Target {
     type Channel: Channel;
 
     const INTERRUPT: Interrupt;
+}
+
+pub(crate) trait Storage<B> {
+    const NUM: usize;
+    unsafe fn setup<Word>(self, st: &dma2::ST) -> Self
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize;
+
+    fn at<const ID: usize, Word>(&self) -> &[<B::Target as AsSlice>::Element]
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+        B::Target: AsSlice;
+
+    fn default_buffer_id() -> u8;
+}
+
+impl<B> Storage<B> for Pin<B> {
+    const NUM: usize = 1;
+
+    unsafe fn setup<Word>(self, st: &dma2::ST) -> Self
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+    {
+        assert!(self.len() <= u16::max_value() as usize);
+        // Set memory address
+        let memory_address = self.as_ptr() as u32;
+        st.m0ar.write(|w| w.m0a().bits(memory_address));
+
+        // Write number of data items to transfer
+        //
+        // We've asserted that `data.len()` fits into a `u16`, so the cast
+        // should be fine.
+        st.ndtr.write(|w| w.ndt().bits(self.len() as u16));
+        self
+    }
+
+    fn at<const ID: usize, Word>(&self) -> &[<B::Target as AsSlice>::Element]
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+        B::Target: AsSlice,
+    {
+        self.as_slice()
+    }
+
+    fn default_buffer_id() -> u8 {
+        0
+    }
+}
+
+impl<B> Storage<B> for [Pin<B>; 2] {
+    const NUM: usize = 2;
+
+    unsafe fn setup<Word>(self, st: &dma2::ST) -> Self
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+    {
+        assert!(self[0].len() <= u16::max_value() as usize);
+        assert!(self[0].len() == self[1].len());
+        // Set memory address 0
+        let memory_address = self[0].as_ptr() as u32;
+        st.m0ar.write(|w| w.m0a().bits(memory_address));
+
+        // Set memory address 1
+        let memory_address = self[1].as_ptr() as u32;
+        st.m1ar.write(|w| w.m1a().bits(memory_address));
+
+        // Write number of data items to transfer
+        //
+        // We've asserted that `data.len()` fits into a `u16`, so the cast
+        // should be fine.
+        st.ndtr.write(|w| w.ndt().bits(self[0].len() as u16));
+        self
+    }
+
+    fn at<const ID: usize, Word>(&self) -> &[<B::Target as AsSlice>::Element]
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+        B::Target: AsSlice,
+    {
+        self[ID].as_slice()
+    }
+
+    fn default_buffer_id() -> u8 {
+        1
+    }
+}
+
+impl<B> Storage<B> for (Pin<B>, Pin<B>) {
+    unsafe fn setup<Word>(self, st: &dma2::ST) -> Self
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+    {
+        let b = [self.0, self.1].setup(st);
+        let [b0, b1] = b;
+        (b0, b1)
+    }
+
+    const NUM: usize = 2;
+
+    fn at<const ID: usize, Word>(&self) -> &[<B::Target as AsSlice>::Element]
+    where
+        B: 'static,
+        B: Deref,
+        B::Target: Buffer<Word>,
+        Word: SupportedWordSize,
+        B::Target: AsSlice,
+    {
+        if ID == 0 {
+            self.0.as_slice()
+        } else if ID == 1 {
+            self.1.as_slice()
+        } else {
+            panic!()
+        }
+    }
+
+    fn default_buffer_id() -> u8 {
+        1
+    }
 }
 
 macro_rules! impl_target {

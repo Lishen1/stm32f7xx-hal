@@ -74,6 +74,7 @@ usb_hs_phy = []
 rt = ["stm32f7/rt"]
 
 svd-f730 = ["stm32f7/stm32f730"]
+svd-f750 = ["stm32f7/stm32f750"]
 svd-f745 = ["stm32f7/stm32f745"]
 svd-f765 = ["stm32f7/stm32f765"]
 svd-f7x2 = ["stm32f7/stm32f7x2"]

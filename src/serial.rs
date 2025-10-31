@@ -326,6 +326,38 @@ where
             )
         }
     }
+
+    /// Reads data using DMA until `buffer` is full in circular mode
+    ///
+    /// DMA supports transfers up to 65535 bytes. If `buffers` is longer, this
+    /// method will panic.
+    pub fn read_double_buffered<B>(
+        self,
+        buffers: [Pin<B>; 2],
+        dma: &dma::Handle<<Self as dma::Target>::Instance, state::Enabled>,
+        stream: <Self as dma::Target>::Stream,
+    ) -> dma::DoubleBufferedTransfer<Self, B, dma::Ready>
+    where
+        B: DerefMut + 'static,
+        B::Target: AsMutSlice<Element = u8>,
+    {
+        // This is safe, as we're only using the USART instance to access the
+        // address of one register.
+        let address = &unsafe { &*U::ptr() }.rdr as *const _ as _;
+
+        // Safe, because the trait bounds on this method guarantee that `buffer`
+        // can be written to safely.
+        unsafe {
+            dma::DoubleBufferedTransfer::double_buffer(
+                dma,
+                stream,
+                buffers,
+                self,
+                address,
+                dma::Direction::PeripheralToMemory,
+            )
+        }
+    }
 }
 
 impl<U> serial::Read<u8> for Rx<U>
@@ -390,7 +422,7 @@ where
         data: Pin<B>,
         dma: &dma::Handle<<Self as dma::Target>::Instance, state::Enabled>,
         stream: <Self as dma::Target>::Stream,
-    ) -> dma::Transfer<Self, B, dma::Ready>
+    ) -> dma::GenericTransfer<Self, B, Pin<B>, dma::Ready>
     where
         B: Deref + 'static,
         B::Target: AsSlice<Element = u8>,

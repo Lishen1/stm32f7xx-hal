@@ -124,7 +124,9 @@ Please refer to the documentation for more details."
 
 #[derive(Debug)]
 enum Error {
+    #[allow(dead_code)]
     Env(env::VarError),
+    #[allow(dead_code)]
     Io(io::Error),
 }
 
