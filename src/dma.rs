@@ -324,6 +324,29 @@ where
             .write(|w| w.en().disabled());
     }
 
+    pub fn destroy(
+        self,
+        handle: &Handle<T::Instance, state::Enabled>,
+    ) -> Result<TransferResources<T, B, S>, (TransferResources<T, B, S>, Error)> {
+        // Disable interrupt.
+        NVIC::mask(T::INTERRUPT);
+
+        if let Err(error) = Error::check::<T::Stream>(&handle.dma) {
+            return Err((self.res, error));
+        }
+
+        Ok(self.res)
+    }
+
+    // pub fn restart(&self, handle: &Handle<T::Instance, state::Enabled>) {
+    //     T::Stream::clear_status_flags(&handle.dma);
+    //     atomic::fence(Ordering::SeqCst);
+
+    //     handle.dma.st[T::Stream::number()]
+    //         .cr
+    //         .modify(|_, w| w.en().enabled());
+    // }
+
     /// Waits for the transfer to end
     ///
     /// This method will block if the transfer is still ongoing. If you want
