@@ -324,29 +324,6 @@ where
             .write(|w| w.en().disabled());
     }
 
-    pub fn destroy(
-        self,
-        handle: &Handle<T::Instance, state::Enabled>,
-    ) -> Result<TransferResources<T, B, S>, (TransferResources<T, B, S>, Error)> {
-        // Disable interrupt.
-        NVIC::mask(T::INTERRUPT);
-
-        if let Err(error) = Error::check::<T::Stream>(&handle.dma) {
-            return Err((self.res, error));
-        }
-
-        Ok(self.res)
-    }
-
-    // pub fn restart(&self, handle: &Handle<T::Instance, state::Enabled>) {
-    //     T::Stream::clear_status_flags(&handle.dma);
-    //     atomic::fence(Ordering::SeqCst);
-
-    //     handle.dma.st[T::Stream::number()]
-    //         .cr
-    //         .modify(|_, w| w.en().enabled());
-    // }
-
     /// Waits for the transfer to end
     ///
     /// This method will block if the transfer is still ongoing. If you want
@@ -403,8 +380,6 @@ where
     {
         let nr = T::Stream::number();
         let buf = if S::NUM == 2 {
-            // let num_rx = handle.dma.st[nr].ndtr.read().bits() as u16;
-
             if handle.dma.st[nr].cr.read().ct().is_memory0() {
                 self.res.storage.at::<0, _>()
             } else {
@@ -416,37 +391,11 @@ where
 
         let num_rx = handle.dma.st[nr].ndtr.read().bits() as u16;
 
-        // let half_being_read = self.readable_half(handle)?;
-
-        // let buf = match half_being_read {
-        //     Half::First => &self.res.buffers[0],
-        //     Half::Second => &self.res.buffers[1],
-        // };
-        //
         atomic::fence(Ordering::SeqCst);
         let ret = f(buf, num_rx);
-
-        // let isr = self.channel.isr();
-        // let first_half_is_done = isr.$htifX().bit_is_set();
-        // let second_half_is_done = isr.$tcifX().bit_is_set();
-
-        // if (half_being_read == Half::First && second_half_is_done) ||
-        //     (half_being_read == Half::Second && first_half_is_done) {
-        //     Err(Error::Overrun)
-        // } else {
-        //     Ok(ret)
-        // }
-        //
-
-        // panic!(
-        //     "is_transfer_complete: {}, is_half_transfer: {}, is_transfer_error: {}, is_direct_mode_error: {}",
-        //     T::Stream::is_transfer_complete(&handle.dma), T::Stream::is_half_transfer(&handle.dma), T::Stream::is_transfer_error(&handle.dma), T::Stream::is_direct_mode_error(&handle.dma)
-        // );
         T::Stream::clear_status_flags(&handle.dma);
 
         Ok(ret)
-
-        // todo!()
     }
 }
 
