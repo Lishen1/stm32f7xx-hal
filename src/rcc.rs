@@ -1094,6 +1094,13 @@ impl CFGR {
 
         // Configure LSE if provided
         if self.lse.is_some() {
+            if rcc.apb1enr.read().pwren().bit_is_clear() {
+                rcc.apb1enr.modify(|_, w| w.pwren().enabled());
+            }
+            if pwr.cr1.read().dbp().bit_is_clear() {
+                pwr.cr1.modify(|_, w| w.dbp().set_bit());
+                while !pwr.cr1.read().dbp().bit_is_set() {}
+            }
             // Configure the LSE mode
             match self.lse.as_ref().unwrap().mode {
                 LSEClockMode::Bypass => rcc.bdcr.modify(|_, w| w.lsebyp().bypassed()),

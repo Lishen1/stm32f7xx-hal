@@ -82,15 +82,15 @@ impl Rtc {
         // Enable write protect
 
         // As per the sample code, unlock comes first. (Enable PWR and DBP)
-        unlock(apb1, pwr);
+        // unlock(apb1, pwr);
 
         match clock_source {
             RtcClock::Lse => {
                 // Check if LSE is enabled.
                 clocks.lse()?;
                 // Force a reset of the backup domain.
-                rcc.bdcr.modify(|_, w| w.bdrst().enabled());
-                rcc.bdcr.modify(|_, w| w.bdrst().disabled());
+                // rcc.bdcr.modify(|_, w| w.bdrst().enabled());
+                // rcc.bdcr.modify(|_, w| w.bdrst().disabled());
                 // Set clock source to LSE.
                 rcc.bdcr.modify(|_, w| w.rtcsel().lse());
             }
